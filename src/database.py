@@ -171,3 +171,51 @@ def url_assinada(caminho: str, segundos: int = 600) -> str:
     except Exception as exc:
         raise DatabaseError(f"Falha ao gerar link: {exc}") from exc
     return r.get("signedURL") or r.get("signedUrl") or ""
+
+
+LIMITE_DOWNLOADS = 2
+
+
+def registrar_download(doc: dict[str, Any], limite: int = LIMITE_DOWNLOADS) -> bool:
+    """Consome 1 download do documento. Retorna False se o limite já foi atingido.
+
+    Usa atualização condicional (otimista): só grava se o contador ainda é o
+    valor lido, evitando que dois cliques simultâneos passem do limite.
+    """
+    if "downloads" not in doc:
+        raise DatabaseError(
+            "Coluna 'downloads' ausente. Execute a migração em migrations/001_seguranca.sql."
+        )
+    atual = int(doc.get("downloads") or 0)
+    if atual >= limite:
+        return False
+    try:
+        resp = (
+            get_client()
+            .table(TABELA_DOCUMENTOS)
+            .update({"downloads": atual + 1})
+            .eq("id", doc["id"])
+            .eq("downloads", atual)
+            .execute()
+        )
+    except Exception as exc:
+        raise DatabaseError(f"Falha ao registrar download: {exc}") from exc
+    if not resp.data:
+        return False
+    doc["downloads"] = atual + 1
+    return True
+
+
+def excluir_atendimento(atendimento: dict[str, Any]) -> int:
+    """Apaga arquivos do Storage, registros de documentos e o atendimento. Retorna nº de arquivos."""
+    client = get_client()
+    docs = listar_documentos(atendimento["id"])
+    caminhos = [d["caminho_storage"] for d in docs]
+    try:
+        if caminhos:
+            client.storage.from_(get_bucket()).remove(caminhos)
+        client.table(TABELA_DOCUMENTOS).delete().eq("atendimento_id", atendimento["id"]).execute()
+        client.table(TABELA_ATENDIMENTOS).delete().eq("id", atendimento["id"]).execute()
+    except Exception as exc:
+        raise DatabaseError(f"Falha ao excluir atendimento: {exc}") from exc
+    return len(caminhos)

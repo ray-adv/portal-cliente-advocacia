@@ -18,14 +18,16 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from database import (  # noqa: E402
+    LIMITE_DOWNLOADS,
     DatabaseError,
     _get_config,
     _sanitizar_nome,
     atualizar_status,
     baixar_documento,
+    excluir_atendimento,
     listar_atendimentos,
     listar_documentos,
-    url_assinada,
+    registrar_download,
 )
 
 STATUS = ["recebido", "pendente_revisao", "envio_parcial", "em_analise", "docs_pendentes", "procuracao_enviada", "concluido"]
@@ -81,13 +83,18 @@ def esc(texto: object) -> str:
     return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>~$&:])", lambda m: "\\" + m.group(1), str(texto))
 
 
-def zip_documentos(docs: list[dict]) -> bytes:
+def zip_documentos(docs: list[dict]) -> tuple[bytes, list[str]]:
+    """ZIP só com documentos que ainda têm download; cada um consome 1 download."""
     buf = io.BytesIO()
+    bloqueados: list[str] = []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for i, d in enumerate(docs, 1):
+            if not registrar_download(d):
+                bloqueados.append(d["nome_original"])
+                continue
             nome = f"{_sanitizar_nome(d['categoria'])}/{i:02d}_{_sanitizar_nome(d['nome_original'])}"
             z.writestr(nome, baixar_documento(d["caminho_storage"]))
-    return buf.getvalue()
+    return buf.getvalue(), bloqueados
 
 
 def detalhe(a: dict) -> None:
@@ -112,18 +119,64 @@ def detalhe(a: dict) -> None:
         st.rerun()
 
     docs = listar_documentos(a["id"])
-    st.markdown(f"**Documentos ({len(docs)})**")
+    st.markdown(f"**Documentos ({len(docs)})** — limite de {LIMITE_DOWNLOADS} downloads por arquivo")
     for d in docs:
+        usados = int(d.get("downloads") or 0)
+        restam = LIMITE_DOWNLOADS - usados
         col1, col2 = st.columns([4, 1])
-        col1.write(f"📄 **{esc(d['categoria'])}** — {esc(d['nome_original'])} ({d['tamanho_bytes'] / 1024:.0f} KB)")
+        col1.write(
+            f"📄 **{esc(d['categoria'])}** — {esc(d['nome_original'])} "
+            f"({d['tamanho_bytes'] / 1024:.0f} KB) · downloads: {usados}/{LIMITE_DOWNLOADS}"
+        )
+        chave = f"dl_{d['id']}"
+        if chave in st.session_state:
+            col2.download_button(
+                "⬇ Salvar", st.session_state[chave], file_name=d["nome_original"],
+                mime=d.get("content_type") or "application/octet-stream", key=f"sv_{d['id']}",
+            )
+        elif restam <= 0:
+            col2.caption("🔒 Limite atingido")
+        elif col2.button(f"Baixar ({restam} restante{'s' if restam > 1 else ''})", key=f"bt_{d['id']}"):
+            try:
+                if registrar_download(d):
+                    st.session_state[chave] = baixar_documento(d["caminho_storage"])
+                    st.rerun()
+                else:
+                    st.error("Limite de downloads atingido.")
+            except DatabaseError as exc:
+                st.error(str(exc))
+    if docs and st.button("Preparar ZIP (consome 1 download de cada arquivo)", key=f"zip_{a['id']}"):
         try:
-            col2.link_button("Abrir", url_assinada(d["caminho_storage"]))
+            with st.spinner("Compactando..."):
+                dados, bloqueados = zip_documentos(docs)
         except DatabaseError as exc:
-            col2.caption(str(exc))
-    if docs and st.button("Preparar ZIP com todos os documentos", key=f"zip_{a['id']}"):
-        with st.spinner("Compactando..."):
-            dados = zip_documentos(docs)
-        st.download_button("⬇ Baixar ZIP", dados, file_name=f"{a['protocolo']}.zip", mime="application/zip", key=f"dl_{a['id']}")
+            st.error(str(exc))
+        else:
+            if bloqueados:
+                st.warning("Fora do ZIP (limite atingido): " + ", ".join(esc(n) for n in bloqueados))
+            st.session_state[f"zip_{a['id']}"] = dados
+            st.rerun()
+    if f"zip_{a['id']}" in st.session_state and isinstance(st.session_state[f"zip_{a['id']}"], bytes):
+        st.download_button(
+            "⬇ Baixar ZIP", st.session_state[f"zip_{a['id']}"], file_name=f"{a['protocolo']}.zip",
+            mime="application/zip", key=f"zdl_{a['id']}",
+        )
+
+    with st.expander("🗑 Excluir atendimento da plataforma"):
+        st.error(
+            "Apaga **definitivamente** o atendimento, os registros e todos os arquivos do Storage. "
+            "Não há como desfazer."
+        )
+        digitado = st.text_input(f"Digite o protocolo {a['protocolo']} para confirmar", key=f"cf_{a['id']}")
+        if st.button("Excluir definitivamente", type="primary", key=f"ex_{a['id']}",
+                     disabled=digitado.strip() != a["protocolo"]):
+            try:
+                n = excluir_atendimento(a)
+            except DatabaseError as exc:
+                st.error(str(exc))
+            else:
+                st.success(f"Atendimento excluído ({n} arquivo(s) removido(s)).")
+                st.rerun()
 
 
 def main() -> None:
