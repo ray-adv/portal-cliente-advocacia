@@ -41,11 +41,11 @@ ROTULOS = {
 
 st.set_page_config(page_title="Painel | Raimunda Portela Advocacia", page_icon="⚖️", layout="wide")
 st.markdown(
-    """<style>.banner{background:#1B2A4A;color:#fff;padding:.9rem 1.3rem;border-radius:6px;
-    border-bottom:4px solid #A8863A;margin-bottom:1rem}.banner h1{color:#fff!important;font-size:1.3rem;margin:0}
-    .banner p{margin:.2rem 0 0;color:#E5D8B5}</style>
-    <div class="banner"><h1>⚖️ RAIMUNDA PORTELA ADVOCACIA — PAINEL INTERNO</h1>
-    <p>Atendimentos e documentos recebidos</p></div>""",
+    "<style>.banner{background:#1B2A4A;color:#fff;padding:.9rem 1.3rem;border-radius:6px;"
+    "border-bottom:4px solid #A8863A;margin-bottom:1rem}.banner h1{color:#fff!important;font-size:1.3rem;margin:0}"
+    ".banner p{margin:.2rem 0 0;color:#E5D8B5}</style>"
+    '<div class="banner"><h1>⚖️ RAIMUNDA PORTELA ADVOCACIA — PAINEL INTERNO</h1>'
+    "<p>Atendimentos e documentos recebidos</p></div>",
     unsafe_allow_html=True,
 )
 
