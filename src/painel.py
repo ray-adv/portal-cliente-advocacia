@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import io
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -19,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from database import (  # noqa: E402
     DatabaseError,
     _get_config,
+    _sanitizar_nome,
     atualizar_status,
     baixar_documento,
     listar_atendimentos,
@@ -74,16 +76,22 @@ def fmt_cpf(c: str) -> str:
     return f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}" if len(c) == 11 else c
 
 
+def esc(texto: object) -> str:
+    """Neutraliza Markdown/HTML em texto vindo do cliente."""
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>~$&:])", lambda m: "\\" + m.group(1), str(texto))
+
+
 def zip_documentos(docs: list[dict]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for d in docs:
-            z.writestr(f"{d['categoria']}/{d['nome_original']}", baixar_documento(d["caminho_storage"]))
+        for i, d in enumerate(docs, 1):
+            nome = f"{_sanitizar_nome(d['categoria'])}/{i:02d}_{_sanitizar_nome(d['nome_original'])}"
+            z.writestr(nome, baixar_documento(d["caminho_storage"]))
     return buf.getvalue()
 
 
 def detalhe(a: dict) -> None:
-    st.subheader(f"{a['nome']} — {a['protocolo']}")
+    st.subheader(esc(f"{a['nome']} — {a['protocolo']}"))
     c1, c2 = st.columns(2)
     c1.markdown(
         f"**CPF:** {fmt_cpf(a['cpf'])}  \n**E-mail:** {a.get('email') or '—'}  \n"
@@ -107,7 +115,7 @@ def detalhe(a: dict) -> None:
     st.markdown(f"**Documentos ({len(docs)})**")
     for d in docs:
         col1, col2 = st.columns([4, 1])
-        col1.write(f"📄 **{d['categoria']}** — {d['nome_original']} ({d['tamanho_bytes'] / 1024:.0f} KB)")
+        col1.write(f"📄 **{esc(d['categoria'])}** — {esc(d['nome_original'])} ({d['tamanho_bytes'] / 1024:.0f} KB)")
         try:
             col2.link_button("Abrir", url_assinada(d["caminho_storage"]))
         except DatabaseError as exc:
@@ -144,7 +152,7 @@ def main() -> None:
     lista = [a for a in atends if casa(a)]
     st.caption(f"{len(lista)} de {len(atends)} atendimentos")
     for a in lista:
-        rotulo = f"{a['nome']} · {a['protocolo']} · {ROTULOS.get(a.get('status'), a.get('status'))}"
+        rotulo = esc(f"{a['nome']} · {a['protocolo']} · {ROTULOS.get(a.get('status'), a.get('status'))}")
         with st.expander(rotulo):
             detalhe(a)
 

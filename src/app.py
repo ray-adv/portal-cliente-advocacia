@@ -88,6 +88,17 @@ def email_valido(email: str) -> bool:
     return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email or ""))
 
 
+def tipo_pelo_conteudo(dados: bytes) -> str | None:
+    """Detecta o tipo real pelos primeiros bytes (ignora o content-type enviado)."""
+    if dados.startswith(b"%PDF-"):
+        return "application/pdf"
+    if dados[:3] == bytes([0xFF, 0xD8, 0xFF]):
+        return "image/jpeg"
+    if dados[:8] == bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]):
+        return "image/png"
+    return None
+
+
 # ------------------------------------------------------------------- estado
 def init_state() -> None:
     padroes = {
@@ -264,7 +275,12 @@ def tela_documentos() -> None:
                     if arq.size > TAMANHO_MAX_MB * 1024 * 1024:
                         st.warning(f"'{arq.name}' excede {TAMANHO_MAX_MB} MB e foi ignorado.")
                         continue
-                    validos.append({"nome": arq.name, "bytes": arq.getvalue(), "tipo": arq.type or "application/octet-stream"})
+                    conteudo = arq.getvalue()
+                    tipo = tipo_pelo_conteudo(conteudo)
+                    if tipo is None:
+                        st.warning(f"'{arq.name}' não é um PDF, JPG ou PNG válido e foi ignorado.")
+                        continue
+                    validos.append({"nome": arq.name, "bytes": conteudo, "tipo": tipo})
                 docs[categoria] = validos
             elif categoria in docs:
                 anteriores = docs[categoria]
